@@ -1,0 +1,22 @@
+# What hopper-run says about itself: hopper reads consumes and [needs] docker, and
+# hopper-yard shows the rest as a form.
+#
+# No [[arguments]] on purpose. What follows run is globs and a command, as many words as
+# they take, and hopper-yard shows that best as the one command line it is.
+about = "Runs one command, or one script of yours, on every file (or on every arrival), in an image with a hundred tools for files"
+consumes = true                  # an svg in, a png out: the original isn't placed (unless the command moves it)
+
+[needs]
+docker = true                    # the command runs in a tool container
+
+[[needs.variables]]
+name = "RUN_IMAGE"
+about = "the image commands run in, default hopper-run:2026.12, built from the Dockerfile the first time it's missing; name one in a registry to have it pulled"
+
+[[needs.variables]]
+name = "RUN_SCRIPTS"
+about = "the folder your scripts are in, inside the hopper's container; default /data/scripts"
+
+[[needs.variables]]
+name = "RUN_CPUS"
+about = "how many CPU cores the commands may use, default all"

@@ -1,0 +1,23 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# dependencies = ["unidecode"]
+# ///
+"""plain-name FILE OUTDIR: gives a file a name in plain letters, each word with a capital.
+
+    beyoncé - déjà vu.mp3   ->   Beyonce - Deja Vu.mp3
+
+    HOPPER_PROCESS: ${PROCESSORS}/run.git@v1.0 *.mp3 plain-name
+
+Only the name changes: the file is moved, so hopper knows it's the same one. The lines at the top
+are for uv, which fetches unidecode the first time and keeps it in the hopper's workspace.
+"""
+import re
+import sys
+from pathlib import Path
+
+from unidecode import unidecode
+
+file, outdir = Path(sys.argv[1]), Path(sys.argv[2])
+plain = unidecode(file.stem).replace("/", "-")
+name = re.sub(r"[^\W_]+('[a-z]+)?", lambda word: word.group()[0].upper() + word.group()[1:], plain)
+file.rename(outdir / (name + file.suffix.lower()))

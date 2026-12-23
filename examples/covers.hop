@@ -1,0 +1,23 @@
+// A book and its cover, dropped together, made one PDF. The work is a script,
+// scripts/add-cover here: copy it to the hopper's data folder,
+// /volume1/docker/hopper/covers/cover/data/scripts/.
+//
+//   _covers/Dune/Dune.pdf  _covers/Dune/Dune.jpg  ->  sorted/Dune/Dune.pdf
+//
+// A folder for the two keeps them in one job. A book without a cover is set aside.
+stack covers
+env   stack.env
+
+<BOOKS> = /volume2/books
+
+$books   = <BOOKS>
+$covers  = $books(_covers)
+$sorted  = $books(sorted)
+$rejects = $books(_unsorted)
+
+@run       = run:v1.0
+@add_cover = @run(*.pdf add-cover)
+
+#cover     = (@add_cover +delete +notify)
+
+$covers > #cover > $sorted 2> $rejects

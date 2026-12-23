@@ -1,0 +1,34 @@
+// A folder anything can be dropped in, each kind made what everything can open.
+//
+//   IMG_1.HEIC  ->  IMG_1.jpg
+//   logo.svg    ->  logo.png
+//   beach.jpg   ->  beach.jpg, turned the way the camera was held
+//
+// move sends each kind to its own hopper, so each has its own history, and one that
+// fails doesn't hold up the others. What no line names is set aside in _unsorted.
+stack pictures
+env   stack.env
+
+<PICTURES> = /volume1/pictures
+
+$pictures = <PICTURES>
+$drop     = $pictures(_drop)
+$library  = $pictures(library)
+$rejects  = $pictures(_unsorted)
+
+@run     = run:v1.0
+@to_jpg  = @run(heif-convert -q 90 {file} {stem}.jpg)
+@to_png  = @run(rsvg-convert -w 1024 -o {stem}.png {file})
+@upright = @run(exiftran -a -o {name} {file})
+
+#split = (@move +delete)
+#heic  = (@to_jpg)
+#svg   = (@to_png)
+#jpg   = (@upright)
+
+default 2> $rejects
+
+$drop > #split
+#split *.heic *.heif | #heic > $library
+#split *.svg         | #svg  > $library
+#split *.jpg *.jpeg  | #jpg  > $library

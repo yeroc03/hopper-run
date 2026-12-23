@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""try-tools: runs every example in TOOLS.md on files of the right kinds.
+
+    try-tools                   in the image's build, which stops if one doesn't work
+    try-tools WORD              only the examples with that word in them
+    try-tools --samples FOLDER  only makes the files
+
+An example has worked when its command did, as run would have it: exit 0, and a
+result with something in it, for every sample its globs name.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path("/usr/local/share/hopper-run")
+sys.path.insert(0, str(HERE))
+sys.dont_write_bytecode = True
+import _command                                             # noqa: E402  (run's own)
+
+# name: the command that makes it, in the folder of samples, in this order.
+SAMPLES = {
+    "notes.txt": r"printf '# caf\351\r\nthe colour of it\r\nthe colour of it\r\n' > notes.txt",
+    "data.json": """echo '{"name": "Dune", "pages": [1, 2]}' > data.json""",
+    "data.yaml": r"printf 'name: Dune\npages: [1, 2]\n' > data.yaml",
+    "data.csv": r"printf 'title,pages\nDune,412\nEmma,474\n' > data.csv",
+    "data.xml": "echo '<books><book><title>Dune</title></book></books>' > data.xml",
+    "graph.dot": "echo 'digraph { input -> hopper -> output }' > graph.dot",
+    "page.html": "echo '<html><head><title>A page</title></head><body><h1>A page</h1><p>Of text.</p></body></html>' > page.html",
+    "letter.md": r"printf '%% A letter\n%% Douglas\n\n# Dear Bob\n\nThe *hopper* works.\n' > letter.md",
+    "drawing.svg": """echo '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="teal"/>"""
+                   """<text x="20" y="60" font-family="DejaVu Sans" font-size="24">hopper</text></svg>' > drawing.svg""",
+    "letter.docx": "pandoc letter.md -o letter.docx",
+    "slides.pptx": "pandoc letter.md -o slides.pptx",
+    "sheet.xlsx": "soffice --headless --convert-to xlsx --outdir . data.csv && mv data.xlsx sheet.xlsx",
+    "old.doc": "soffice --headless --convert-to doc --outdir . letter.docx && mv letter.doc old.doc",
+    "book.epub": "pandoc letter.md -o book.epub",
+    "book.mobi": "ebook-convert book.epub book.mobi",
+    "book.azw3": "ebook-convert book.epub book.azw3",
+    "photo.png": "magick -size 640x480 xc:white -font DejaVu-Sans -pointsize 60 -fill black"
+                 " -gravity center -annotate 0 'SEARCHABLE' -alpha off -depth 8 photo.png",
+    "photo.jpg": "magick photo.png photo.jpg && exiftool -q -overwrite_original -DateTimeOriginal='2024:07:04 12:00:00'"
+                 " -Orientation#=6 -GPSLatitude=42.36 -GPSLatitudeRef=N -GPSLongitude=71.06 -GPSLongitudeRef=W photo.jpg",
+    "photo.heic": "heif-enc photo.png -o photo.heic",
+    "moving.gif": "magick -size 80x60 -delay 20 xc:navy xc:orange xc:teal moving.gif",
+    "scan.pdf": "img2pdf photo.png -o scan.pdf",
+    "pages.pdf": "weasyprint page.html one.pdf && pdfunite one.pdf one.pdf pages.pdf && unlink one.pdf",
+    "tone.wav": "sox -n -r 44100 -b 16 -c 2 tone.wav synth 2 sine 440 vol 0.3",
+    "tone.flac": "flac -s tone.wav -o tone.flac",
+    "clip.mp4": "ffmpeg -v error -f lavfi -i testsrc2=s=320x240:d=2 -f lavfi -i sine=440:d=2 -pix_fmt yuv420p clip.mp4",
+    "clip.mov": "ffmpeg -v error -i clip.mp4 -c copy clip.mov",
+    "film.mkv": "mkvmerge -q -o film.mkv --language 1:eng clip.mp4",
+    "Holiday 2024": "mkdir 'Holiday 2024' && cp photo.jpg 'Holiday 2024/1.jpg' && cp photo.jpg 'Holiday 2024/2.jpg'",
+    "pack.zip": "zip -qr pack.zip 'Holiday 2024' notes.txt",
+    "pack.7z": "7z a -bso0 pack.7z data.csv",
+}
+
+
+def shell(line, folder, **blanks):
+    """Run a line as run does. (its exit code, what it printed)"""
+    done = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", line], cwd=folder, env={**os.environ, **blanks},
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return done.returncode, done.stdout.decode("utf-8", "replace").strip()
+
+
+def make_samples(folder):
+    for name, line in SAMPLES.items():
+        code, said = shell(line, folder)
+        if code or not (folder / name).exists():
+            sys.exit(f"try-tools: couldn't make {name} ({code}): {said}")
+
+
+def try_example(example, samples, scratch):
+    """What went wrong with an example, or None; and how many samples it was tried on."""
+    command = _command.read(shlex.split(example))
+    entries = command.each == "entry"
+    named = [path for path in sorted(samples.iterdir()) if path.is_dir() == entries
+             and (not command.globs or any(_command.match(path.name, glob) for glob in command.globs))]
+    if not named:
+        return "no sample is named by its globs", 0
+    for path in named:
+        shutil.rmtree(scratch, ignore_errors=True)
+        shutil.copytree(samples, scratch / "in", dirs_exist_ok=True)
+        (scratch / "out").mkdir()
+        mine = scratch / "in" / path.name
+        code, said = shell(command.line, scratch / "out", **{command.each: str(mine)}, name=mine.name,
+                           stem=mine.name if entries else mine.stem, suffix="" if entries else mine.suffix,
+                           dir=str(mine.parent), outdir=str(scratch / "out"))
+        results = [result for result in (scratch / "out").rglob("*") if result.is_file()]
+        if code or not any(result.stat().st_size for result in results):
+            return f"on {path.name}: exit {code}, made {[r.name for r in results]}: {said[-600:]}", len(named)
+    return None, len(named)
+
+
+def main(words):
+    if words[:1] == ["--samples"]:
+        make_samples(Path(words[1]))
+        return
+    loader = importlib.machinery.SourceFileLoader("tools", "/usr/local/bin/tools")
+    tools = importlib.util.module_from_spec(importlib.util.spec_from_loader("tools", loader))
+    loader.exec_module(tools)
+    failed = tried = 0
+    with tempfile.TemporaryDirectory() as folder:
+        samples = Path(folder) / "samples"
+        samples.mkdir()
+        make_samples(samples)
+        for _, _, _, example in tools.rows(tools.LIST.read_text()):
+            if not example or " ".join(words) not in example:
+                continue
+            why, count = try_example(example, samples, Path(folder) / "scratch")
+            tried += 1
+            failed += bool(why)
+            print(f"{'FAILED' if why else 'ok    '}  {example}" + (f"\n        {why}" if why else f"  ({count})"), flush=True)
+    if failed or not tried:
+        sys.exit(f"try-tools: {failed} of {tried} examples in TOOLS.md don't work")
+    print(f"try-tools: all {tried} examples in TOOLS.md work")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

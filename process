@@ -1,0 +1,33 @@
+#!/bin/bash
+# hopper-run: one command, or one script of yours, on every file.
+#
+#   HOPPER_PROCESS: ${PROCESSORS}/run.git@v1.0 *.svg 'rsvg-convert -w 1024 -o {stem}.png {file}'
+#       home.svg  ->  home.png
+#   HOPPER_PROCESS: ${PROCESSORS}/run.git@v1.0 *.pdf add-cover --fit
+#       add-cover is a script in the hopper's data/scripts
+#
+# After run come globs that say which files (none: every one), then the command:
+# one line of bash, with {file}, {stem} and the other blanks filled in for each
+# file, or {entry} for each top-level folder or file. What it leaves in the
+# folder it starts in is the result. A file it fails on is set aside with the last
+# thing it said, and the rest carry on. README.md has the rest.
+#
+# It runs in a toolbox, an image with a hundred tools for files in it (TOOLS.md).
+#
+#   _command.py   reads the globs and the command, and fills in the blanks
+#   _run.py       runs it for each file, in one container for the job
+#
+# Settings, from the hopper's environment:
+#
+#   RUN_IMAGE     the toolbox, default hopper-run:2026.12, built from the Dockerfile
+#                 here the first time it's missing. Any image with a shell will do
+#   RUN_SCRIPTS   the folder with your scripts, default /data/scripts
+#   RUN_CPUS      how many CPU cores the commands may use, default all
+#
+# hopper runs it as process INPUT OUTPUT [GLOB...] COMMAND.
+# By hand, on samples of your own (they're copied, never changed):
+#   sudo ./process SAMPLES OUTPUT [GLOB...] COMMAND
+set -euo pipefail
+# shellcheck source=/dev/null
+source "$(dirname "$0")/_simulate.sh"       # by hand it plays hopper
+exec python3 "$HOPPER_SCRIPT_DIR/_run.py" "$@"
