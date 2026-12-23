@@ -1,0 +1,20 @@
+// Kindle books, made EPUBs: one command, one hopper.
+//
+//   _kindle/Dune.azw3  ->  epub/Dune.epub
+//
+// Change <BOOKS> to your share, then: hopper-yard new kindle.hop
+stack kindle
+env   stack.env
+
+<BOOKS> = /volume2/books
+
+$books  = <BOOKS>
+$kindle = $books(_kindle)
+$epub   = $books(epub)
+
+@run     = run:v1.0
+@to_epub = @run(*.mobi *.azw3 ebook-convert {file} {stem}.epub)
+
+#epub    = (@to_epub +delete +notify)
+
+$kindle > #epub > $epub

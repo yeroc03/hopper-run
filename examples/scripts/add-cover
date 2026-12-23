@@ -1,0 +1,32 @@
+#!/bin/bash
+# add-cover BOOK.pdf OUTDIR: puts the picture named like the book in front of it, as its first page.
+#
+#   Dune.pdf  Dune.jpg   ->   Dune.pdf, with its cover
+#
+#   HOPPER_PROCESS: ${PROCESSORS}/run.git@v1.0 *.pdf add-cover
+#
+# The cover is made the size of the book's own first page, whole and centred. The book's
+# title, author and bookmarks stay. The two have to arrive together: in one folder is surest.
+set -euo pipefail
+book=$1
+outdir=$2
+base=${book%.*}
+
+picture=
+for i in "$base".jpg "$base".jpeg "$base".png; do
+    if [[ -f $i ]]; then
+        picture=$i
+        break
+    fi
+done
+if [[ -z $picture ]]; then
+    echo "no cover: put a .jpg or .png with the same name beside it"
+    exit 1
+fi
+
+size=$(pdfinfo "$book" | awk '/^Page size/ { print $3 "ptx" $5 "pt" }')
+cover=$(mktemp)
+img2pdf --pagesize "$size" --fit into "$picture" -o "$cover"
+qpdf --warning-exit-0 "$book" --pages "$cover" "$book" -- "$outdir/$(basename "$book")"
+unlink "$cover"
+unlink "$picture"                   # used up, so hopper doesn't set it aside

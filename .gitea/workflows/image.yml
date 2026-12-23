@@ -1,0 +1,77 @@
+# Builds the toolbox image and pushes it to your Gitea's container registry, so
+# that no NAS has to build it. Only Gitea reads .gitea/workflows.
+#
+# Where it runs: act_runner starts a job container with the Docker VM's socket,
+# so every docker command here runs on the VM's own Docker.
+#
+# What it pushes, as <registry>/<owner>/<repository> (gitea.lan:3000/hopper-processor/run):
+#   :2026.12   the date in _run.py's IMAGE. Change it, everywhere test.py says,
+#              when you change what's in the image
+#   :latest    the same one, on main
+# The build tries every example in TOOLS.md, and pushes nothing if one fails.
+#
+# Then a hopper is given it as RUN_IMAGE, in the stack's env file.
+#
+# Setup in Gitea, once, under Settings → Actions of the repository or of its
+# owner. A repository in an organization sees only that organization's:
+#   secret   REGISTRY_TOKEN  an access token with write:package
+#   variable REGISTRY_USER   who the token belongs to: your username
+#   variable REGISTRY        the registry's host[:port] (unset: Gitea's own host)
+
+name: image
+
+on:
+  push:
+    branches: [main]
+    paths: [Dockerfile, TOOLS.md, _command.py, "image/**", ".gitea/workflows/image.yml"]
+  workflow_dispatch:        # a "Run workflow" button on the Actions page
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Names
+        env:
+          REGISTRY: ${{ vars.REGISTRY }}
+        run: |
+          if [ -z "$REGISTRY" ]; then
+              REGISTRY=${GITHUB_SERVER_URL#*://}      # http://gitea.home.lan/ -> gitea.home.lan/
+              REGISTRY=${REGISTRY%%/*}                #                        -> gitea.home.lan
+          fi
+          date=$(sed -n 's/^IMAGE = "hopper-run:\([^"]*\)".*/\1/p' _run.py)
+          [ -n "$date" ] || { echo "no IMAGE in _run.py"; exit 1; }
+          echo "REGISTRY=$REGISTRY" >> "$GITHUB_ENV"
+          echo "IMAGE=$REGISTRY/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+          echo "DATE=$date" >> "$GITHUB_ENV"
+
+      - name: Build, and try every tool
+        run: |
+          docker build --pull -t "$IMAGE:$DATE" \
+              --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label org.opencontainers.image.version="$DATE" \
+              --label org.opencontainers.image.revision="$GITHUB_SHA" .
+
+      - name: Log in to the registry
+        env:
+          REGISTRY_USER: ${{ vars.REGISTRY_USER || github.repository_owner }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          [ -n "$REGISTRY_TOKEN" ] || { echo "set the REGISTRY_TOKEN secret (see the top of this file)"; exit 1; }
+          echo "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
+
+      - name: Push
+        run: |
+          docker push "$IMAGE:$DATE"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+              docker tag "$IMAGE:$DATE" "$IMAGE:latest"
+              docker push "$IMAGE:latest"
+          fi
+
+      - name: Clean up the VM
+        # The tags go; the build cache stays, so the next build is quick.
+        if: always()
+        run: |
+          docker logout "$REGISTRY" || true
+          docker image rm "$IMAGE:latest" "$IMAGE:$DATE" 2> /dev/null || true

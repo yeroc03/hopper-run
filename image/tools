@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""tools: what's in the toolbox, from TOOLS.md.
+
+    tools              every tool, its version and what it does
+    tools WORD         the ones with that word in them, with their examples
+    tools --check      exit 1, naming them, if any tool in TOOLS.md isn't here
+"""
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+LIST = Path("/usr/local/share/hopper-run/TOOLS.md")
+
+
+def rows(text):
+    """Each row of TOOLS.md's tables: (the heading it's under, its commands, what they do, an
+    example or ""). A row with no command goes on from the one before."""
+    heading, commands = "", []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            heading = line[3:]
+        cells = [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line)[1:-1]]
+        if len(cells) != 3 or cells[0] == "Tool" or set(cells[0]) == {"-"}:
+            continue
+        commands = re.findall(r"`([^`]+)`", cells[0]) or commands
+        yield heading, commands, cells[1], cells[2].strip("`")
+
+
+def version(command):
+    """The version of the package a command is from."""
+    path = shutil.which(command)
+    if not path:
+        return "missing"
+    for name in (path, str(Path(path).resolve())):          # /usr/bin/awk is a link to a link to gawk
+        for spelling in (name, name.replace("/usr/", "/", 1)):
+            found = subprocess.run(["dpkg-query", "-S", spelling], capture_output=True, text=True).stdout
+            if found:
+                package = found.split(":")[0].split(",")[0]
+                said = subprocess.run(["dpkg-query", "-Wf", "${Version}", package], capture_output=True, text=True)
+                return re.sub(r"^\d+:|[+~-].*$", "", said.stdout)
+    said = subprocess.run([command, "--version"], capture_output=True, text=True).stdout.split()
+    return said[1] if len(said) > 1 else "?"
+
+
+def main(words):
+    found = list(rows(LIST.read_text()))
+    if words == ["--check"]:
+        missing = sorted({command for _, commands, _, _ in found for command in commands if not shutil.which(command)})
+        sys.exit(f"tools: TOOLS.md has what the image hasn't: {', '.join(missing)}" if missing else 0)
+    word = " ".join(words).lower()
+    under = None
+    for heading, commands, does, example in found:
+        if word not in f"{heading} {commands} {does} {example}".lower():
+            continue
+        if heading != under:
+            print(f"\n{heading}")
+            under = heading
+        print(f"  {', '.join(commands):28}  {version(commands[0]):14}  {does}")
+        if word and example:
+            print(f"  {'':28}  {'':14}  run {example}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

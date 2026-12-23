@@ -1,0 +1,26 @@
+// Each folder that arrives, made one file: what {entry} is for.
+//
+//   _scans/Holiday 2024/1.jpg 2.jpg 3.jpg  ->  pdf/Holiday 2024.pdf, searchable
+//
+// Two commands are two hoppers, so the PDF can be looked at before it's read, and
+// either can be run again by itself.
+stack albums
+env   stack.env
+
+<SCANS> = /volume1/scans
+
+$scans   = <SCANS>
+$folders = $scans(_scans)
+$pdf     = $scans(pdf)
+$rejects = $scans(_unsorted)
+
+@run  = run:v1.0
+@bind = @run('img2pdf {entry}/*.jpg -o {name}.pdf')
+@read = @run(*.pdf ocrmypdf --rotate-pages --deskew --skip-text {file} {name})
+
+#bind = (@bind +delete)
+#read = (@read +notify)
+
+default 2> $rejects
+
+$folders > #bind | #read > $pdf
