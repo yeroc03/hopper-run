@@ -62,6 +62,8 @@ elif words[0] == "run":
             sys.exit(f"docker stand-in: {option} isn't ${value}")
     if f"{os.environ['HOPPER_JOB_DIR']}:{os.environ['HOPPER_JOB_DIR']}" not in given["-v"]:
         sys.exit("docker stand-in: the job folder isn't mounted at its own path")
+    if "TEST_START_FAILS" in os.environ:
+        sys.exit(os.environ["TEST_START_FAILS"])
     (state / given["--name"][0]).touch()
 elif words[0] == "exec":
     given, rest = options(words[1:])
@@ -463,6 +465,14 @@ class ProcessTests(unittest.TestCase):
                       self.run_process(command, TEST_IMAGES="", RUN_IMAGE="gitea.lan/run:2026.12").stdout)
         self.assertIn("there's no image mine:1", self.run_process(command, exits=1, RUN_IMAGE="mine:1").stderr)
         self.assertEqual(len(self.docker_calls("build")), 1)
+
+    def test_a_toolbox_that_doesnt_start_says_why(self):
+        self.sample("a")
+        why = "docker: Error response from daemon: pull access denied for gitea.lan/nope"
+        for advice in ("Run 'docker run --help' for more information", "See 'docker run --help'."):     # 28, 27
+            said = self.run_process("cat {file} > {name}.new", exits=1, RUN_IMAGE="gitea.lan/nope", TEST_IMAGES="",
+                                    TEST_START_FAILS=f"Unable to find image locally\n{why}\n\n{advice}")
+            self.assertIn(f"run: the toolbox didn't start: {why}\n", said.stderr)
 
     def test_a_mistake_in_the_command_stops_the_job_once(self):
         self.sample("a")
