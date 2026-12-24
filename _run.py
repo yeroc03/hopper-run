@@ -256,7 +256,9 @@ class Toolbox:
                          "-v", f"{job}:{job}", "-v", f"{self.cache}:{self.cache}",
                          *flags("-e", self.env), "--entrypoint", "tail", self.image, "-f", "/dev/null")
         if started.returncode:
-            raise Stop(f"the toolbox didn't start: {last_line(started.stderr)}")
+            # docker ends with where its help is, which isn't why
+            said = re.sub(r"(?m)^(Run|See) 'docker .*--help'.*$", "", started.stderr)
+            raise Stop(f"the toolbox didn't start: {last_line(said)}")
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         try:
             self.look_inside()
