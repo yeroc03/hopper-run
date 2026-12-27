@@ -2,13 +2,16 @@
 # that no NAS has to build it. Only Gitea reads .gitea/workflows.
 #
 # Where it runs: act_runner starts a job container with the Docker VM's socket,
-# so every docker command here runs on the VM's own Docker.
+# so every docker command here runs on the VM's own Docker. One container stays
+# there afterwards: the builder's, buildx_buildkit_images0, with its build cache.
 #
-# What it pushes, as <registry>/<owner>/<repository> (gitea.lan:3000/hopper-processor/run):
+# What it pushes, as <registry>/<owner>/<repository> (gitea.lan:3000/hopper-processor/run),
+# each tag for amd64 and for arm64 (a Raspberry Pi, an Orange Pi): Docker pulls
+# the one its machine runs.
 #   :2026.12   the date in _run.py's IMAGE. Change it, everywhere test.py says,
 #              when you change what's in the image
 #   :latest    the same one, on main
-# The build tries every example in TOOLS.md, and pushes nothing if one fails.
+# The build tries every example in TOOLS.md, on both, and pushes nothing if one fails.
 #
 # Then a hopper is given it as RUN_IMAGE, in the stack's env file.
 #
@@ -46,12 +49,16 @@ jobs:
           echo "IMAGE=$REGISTRY/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
           echo "DATE=$date" >> "$GITHUB_ENV"
 
-      - name: Build, and try every tool
+      - name: A builder for amd64 and arm64
+        # `docker build` makes an image for the VM's own processor, amd64. This is
+        # BuildKit in a container of its own, which makes both and pushes them under
+        # one name. binfmt teaches the VM to run arm64 programs, emulated: forgotten
+        # when it restarts, so every run says it again. The builder is one for every
+        # repository's workflow, and on the VM's network, so it finds the registry
+        # as the VM does.
         run: |
-          docker build --pull -t "$IMAGE:$DATE" \
-              --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-              --label org.opencontainers.image.version="$DATE" \
-              --label org.opencontainers.image.revision="$GITHUB_SHA" .
+          docker run --rm --privileged tonistiigi/binfmt --install arm64
+          docker buildx create --name images --driver-opt network=host --use --bootstrap
 
       - name: Log in to the registry
         env:
@@ -61,17 +68,24 @@ jobs:
           [ -n "$REGISTRY_TOKEN" ] || { echo "set the REGISTRY_TOKEN secret (see the top of this file)"; exit 1; }
           echo "$REGISTRY_TOKEN" | docker login "$REGISTRY" -u "$REGISTRY_USER" --password-stdin
 
-      - name: Push
+      - name: Build, try every tool, and push
+        # Both at once, and nothing is pushed until both are built. The arm64 one is
+        # emulated: 50 minutes from nothing on GitHub's runner, 20 of them LaTeX. The
+        # builder's cache makes later ones quicker, unless the base image is newer.
+        # registry.insecure: the builder doesn't read the VM's insecure-registries, and
+        # this lets it push to a Gitea on plain http. One on https works too.
         run: |
-          docker push "$IMAGE:$DATE"
+          names=(-t "$IMAGE:$DATE")
           if [ "$GITHUB_REF" = refs/heads/main ]; then
-              docker tag "$IMAGE:$DATE" "$IMAGE:latest"
-              docker push "$IMAGE:latest"
+              names+=(-t "$IMAGE:latest")
           fi
+          docker buildx build --pull --platform linux/amd64,linux/arm64 --provenance=false "${names[@]}" \
+              --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label org.opencontainers.image.version="$DATE" \
+              --label org.opencontainers.image.revision="$GITHUB_SHA" \
+              --output type=registry,registry.insecure=true .
 
-      - name: Clean up the VM
-        # The tags go; the build cache stays, so the next build is quick.
+      - name: Log out
+        # The builder and its cache stay on the VM, so the next build is quick.
         if: always()
-        run: |
-          docker logout "$REGISTRY" || true
-          docker image rm "$IMAGE:latest" "$IMAGE:$DATE" 2> /dev/null || true
+        run: docker logout "$REGISTRY" || true

@@ -241,7 +241,7 @@ the same moment each build it, so do it first if you can:
 sudo docker build -t hopper-run:2026.12 /path/to/hopper-run
 ```
 
-**Or built once, by Gitea**, and pulled from its registry.
+**Or built once, by Gitea**, for amd64 and arm64, and pulled from its registry.
 [.gitea/workflows/image.yml](.gitea/workflows/image.yml) does it, and says what to set
 up. Then, in the stack's env file:
 
